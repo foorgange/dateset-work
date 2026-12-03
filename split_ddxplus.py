@@ -11,10 +11,13 @@ condition_file = os.path.join(base_path, 'release_conditions.json')
 
 # 输出目录
 output_dir = 'result/participants_output'
+# 输出目录必须为空，避免覆盖或删除已有文件
+if os.path.isdir(output_dir) and os.listdir(output_dir):
+    raise ValueError(f"输出目录非空，请先手动清理：{output_dir}")
 os.makedirs(output_dir, exist_ok=True)
 
-# 读取 CSV 数据
-train_df = pd.read_csv(train_file)
+# 只读取前 200 个病人
+train_df = pd.read_csv(train_file, nrows=200)
 
 # 读取 evidence JSON 数据
 with open(evidence_file, 'r', encoding='utf-8') as f:
@@ -42,14 +45,22 @@ else:
 for i in range(min(200, len(train_df))):
     row = train_df.iloc[i]
 
-    # 处理 evidences 字段
-    try:
-        evidence_ids_raw = ast.literal_eval(row['EVIDENCES']) if pd.notna(row['EVIDENCES']) else []
-    except Exception:
+    # 处理 evidences 字段：缺失按空列表处理，其他非法值直接报错
+    if pd.isna(row['EVIDENCES']):
         evidence_ids_raw = []
+    else:
+        try:
+            evidence_ids_raw = ast.literal_eval(row['EVIDENCES'])
+        except (SyntaxError, ValueError) as exc:
+            raise ValueError(f"第 {i} 个病人的 EVIDENCES 无法解析") from exc
+
+    if not isinstance(evidence_ids_raw, (list, tuple)) or not all(
+        isinstance(eid, str) for eid in evidence_ids_raw
+    ):
+        raise ValueError(f"第 {i} 个病人的 EVIDENCES 必须是字符串列表或元组")
 
     # 提取真实 evidence ID（去除 _@_ 后面的 value）
-    evidence_ids = [eid.split('_@_')[0] for eid in evidence_ids_raw if isinstance(eid, str)]
+    evidence_ids = [eid.split('_@_')[0] for eid in evidence_ids_raw]
 
     # 获取详细的 evidence 信息
     evidence_details = [evidence_map[eid] for eid in evidence_ids if eid in evidence_map]

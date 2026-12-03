@@ -15,30 +15,53 @@ label_dir = 'data/vaihingen/label'    # 标签图像（灰度 .tif）
 out_img_dir = 'result/new_vaihingen/new_image'  # 裁剪后的图像保存路径
 out_lbl_dir = 'result/new_vaihingen/new_label'  # 裁剪后的标签保存路径
 
-# 自动创建输出目录（如果不存在）
-os.makedirs(out_img_dir, exist_ok=True)
-os.makedirs(out_lbl_dir, exist_ok=True)
+# 输出目录必须为空，避免覆盖或删除已有文件
+for directory in (out_img_dir, out_lbl_dir):
+    if os.path.isdir(directory) and os.listdir(directory):
+        raise ValueError(f"输出目录非空，请先手动清理：{directory}")
+    os.makedirs(directory, exist_ok=True)
 
 # === 3. 获取所有图像路径 ===
 image_paths = sorted(glob(os.path.join(image_dir, '*.tif')))
 label_paths = sorted(glob(os.path.join(label_dir, '*_noBoundary.tif')))
 
-# 保证图像与标签一一对应
-assert len(image_paths) == len(label_paths), "图像和标签数量不一致"
+# 按规范化文件名配对，不依赖两个目录的排序位置
+image_map = {os.path.splitext(os.path.basename(path))[0]: path for path in image_paths}
+label_map = {
+    os.path.splitext(os.path.basename(path))[0].removesuffix('_noBoundary'): path
+    for path in label_paths
+}
+
+if len(image_map) != len(image_paths) or len(label_map) != len(label_paths):
+    raise ValueError("输入文件存在重复的规范化文件名")
+if not image_map or not label_map:
+    raise ValueError("未找到输入图像或标签文件")
+if image_map.keys() != label_map.keys():
+    missing_labels = sorted(image_map.keys() - label_map.keys())
+    missing_images = sorted(label_map.keys() - image_map.keys())
+    raise ValueError(
+        f"图像与标签文件名不匹配；缺少标签：{missing_labels}；缺少图像：{missing_images}"
+    )
+
+pairs = [(image_map[key], label_map[key]) for key in sorted(image_map)]
 
 # === 4. 遍历每一对图像和标签 ===
-for img_path, lbl_path in tqdm(zip(image_paths, label_paths), total=len(image_paths), desc='正在处理'):
+for img_path, lbl_path in tqdm(pairs, total=len(pairs), desc='正在处理'):
     # 读取图像：彩色 (3通道)
     image = cv2.imread(img_path, cv2.IMREAD_COLOR)
     if image is None:
-        print(f"[错误] 无法读取图像文件: {img_path}")
-        continue
+        raise ValueError(f"无法读取图像文件: {img_path}")
 
     # 读取标签：灰度图（单通道）
     label = cv2.imread(lbl_path, cv2.IMREAD_GRAYSCALE)
     if label is None:
-        print(f"[错误] 无法读取标签文件: {lbl_path}")
-        continue
+        raise ValueError(f"无法读取标签文件: {lbl_path}")
+
+    # 图像与标签必须具有相同的高度和宽度
+    if image.shape[:2] != label.shape:
+        raise ValueError(
+            f"图像与标签尺寸不一致：{img_path} {image.shape[:2]}，{lbl_path} {label.shape}"
+        )
 
     # 获取图像高度和宽度
     h, w = image.shape[:2]
@@ -74,6 +97,8 @@ for img_path, lbl_path in tqdm(zip(image_paths, label_paths), total=len(image_pa
             img_name = f"{area_name}_{y}_{x}.jpg"
             lbl_name = f"{area_name}_{y}_{x}.png"
 
-            # 保存图像和标签
-            cv2.imwrite(os.path.join(out_img_dir, img_name), tile_img)
-            cv2.imwrite(os.path.join(out_lbl_dir, lbl_name), tile_lbl)
+            # 保存图像和标签，写入失败必须中止
+            if not cv2.imwrite(os.path.join(out_img_dir, img_name), tile_img):
+                raise OSError(f"无法写入图像文件: {img_name}")
+            if not cv2.imwrite(os.path.join(out_lbl_dir, lbl_name), tile_lbl):
+                raise OSError(f"无法写入标签文件: {lbl_name}")

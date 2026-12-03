@@ -73,6 +73,7 @@ data/
 datas/
 date/
 dates/
+result/
 *.h5
 *.hdf5
 *.ckpt
